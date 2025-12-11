@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OCR Video Chuyên Nghiệp - Nhận dạng Ký tự</title>
+    <!-- Tải Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Cấu hình màu sắc tối (Masculine Palette) -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117; /* Deep Dark Background */
+            color: #e6edf3; /* Light Text */
+        }
+        /* Style cho thanh cuộn (cho tông màu nam tính) */
+        textarea::-webkit-scrollbar, .scrollbar-style::-webkit-scrollbar {
+            width: 8px;
+        }
+        textarea::-webkit-scrollbar-thumb, .scrollbar-style::-webkit-scrollbar-thumb {
+            background: #2a6496; /* Dark Blue Scrollbar */
+            border-radius: 4px;
+        }
+        textarea::-webkit-scrollbar-track, .scrollbar-style::-webkit-scrollbar-track {
+            background: #161b22;
+        }
+    </style>
+</head>
+<body class="min-h-screen p-4 sm:p-8 flex items-start justify-center">
+    
+    <!-- Container Chính -->
+    <main class="w-full max-w-4xl bg-gray-800 shadow-2xl rounded-xl p-6 md:p-10 border border-gray-700">
+        
+        <header class="text-center mb-8">
+            <h1 class="text-4xl font-extrabold text-cyan-400 tracking-tight">VIDEO OCR ENGINE</h1>
+            <p class="text-gray-400 mt-2 text-lg">Nhận dạng văn bản trong video (Tiếng Trung/Anh) một cách nhanh chóng.</p>
+        </header>
+
+        <section class="video-ocr-section">
+            
+            <!-- Vùng Điều Khiển (Controls) -->
+            <div class="controls space-y-4 md:space-y-0 md:flex md:gap-4 items-center justify-between p-4 bg-gray-700 rounded-lg">
+                <div class="flex-grow">
+                    <label for="video-upload" class="text-sm font-semibold text-gray-300 block mb-1">
+                        1. Chọn tệp video (.mp4, .mov,...)
+                    </label>
+                    <input type="file" id="video-upload" accept="video/*" 
+                           class="w-full text-sm text-gray-300
+                                  file:mr-4 file:py-2 file:px-4
+                                  file:rounded-full file:border-0
+                                  file:text-sm file:font-semibold
+                                  file:bg-blue-500 file:text-white
+                                  hover:file:bg-blue-600 cursor-pointer"/>
+                </div>
+                
+                <button id="start-ocr-btn" disabled
+                        class="w-full md:w-auto px-6 py-2 rounded-full font-bold transition duration-300
+                               bg-blue-600 text-white shadow-lg shadow-blue-500/50
+                               hover:bg-blue-700 disabled:bg-gray-600 disabled:shadow-none disabled:cursor-not-allowed">
+                    <span id="ocr-btn-text">2. Bắt đầu OCR</span>
+                </button>
+            </div>
+
+            <!-- Video Player và Trạng thái -->
+            <div class="mt-8">
+                <video id="video-player" controls muted
+                       class="w-full max-h-96 bg-black rounded-lg shadow-xl mb-4"></video>
+
+                <div class="status p-3 bg-gray-700 rounded-lg border-l-4 border-cyan-400">
+                    <strong class="text-gray-300">TRẠNG THÁI:</strong> 
+                    <span id="status-area" class="text-cyan-400 font-semibold transition-colors duration-300">
+                        Chưa chọn video
+                    </span>
+                </div>
+            </div>
+
+            <!-- Vùng Kết Quả -->
+            <div class="result mt-8">
+                <h3 class="text-2xl font-semibold mb-3 text-gray-300">Văn bản nhận dạng được:</h3>
+                <textarea id="result-text" placeholder="Văn bản được nhận dạng sẽ xuất hiện ở đây..." 
+                          class="w-full h-64 p-4 rounded-lg bg-gray-900 text-green-300 font-mono text-sm 
+                                 focus:outline-none focus:ring-2 focus:ring-cyan-400 resize-none scrollbar-style"></textarea>
+                
+                <button id="download-btn" disabled
+                        class="mt-4 px-6 py-2 rounded-lg font-semibold transition duration-300
+                               bg-green-600 text-white shadow-md shadow-green-500/50
+                               hover:bg-green-700 disabled:bg-gray-600 disabled:shadow-none disabled:cursor-not-allowed">
+                    Tải xuống file .txt
+                </button>
+            </div>
+        </section>
+        
+        <footer class="text-center mt-10 pt-6 border-t border-gray-700">
+            <p class="text-sm text-gray-500">
+                &copy; 2024 Video OCR Tool. Được xây dựng với Tesseract.js.
+            </p>
+        </footer>
+
+    </main>
+
+    <!-- Tesseract.js from CDN -->
+    <script src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'></script>
+    
+    <script>
+        // Khởi tạo các biến DOM
+        const videoUpload = document.getElementById('video-upload');
+        const videoPlayer = document.getElementById('video-player');
+        const startOcrBtn = document.getElementById('start-ocr-btn');
+        const ocrBtnText = document.getElementById('ocr-btn-text');
+        const statusArea = document.getElementById('status-area');
+        const resultTextarea = document.getElementById('result-text');
+        const downloadBtn = document.getElementById('download-btn');
+        
+        // Canvas ẩn để chụp khung hình (frame)
+        const hiddenCanvas = document.createElement('canvas');
+        const ctx = hiddenCanvas.getContext('2d');
+        
+        let worker = null;
+        let isProcessing = false;
+
+        // --- CÁC HÀM TIỆN ÍCH ---
+
+        /** Cập nhật trạng thái hiển thị trên giao diện */
+        function updateStatus(message, colorClass = 'text-cyan-400') {
+            statusArea.textContent = message;
+            statusArea.className = colorClass + ' font-semibold transition-colors duration-300';
+        }
+
+        /** Xử lý tệp video được tải lên */
+        videoUpload.addEventListener('change', (event) => {
+            const file = event.target.files[0];
+            if (file) {
+                // Tạo URL blob cho video player
+                const videoURL = URL.createObjectURL(file);
+                videoPlayer.src = videoURL;
+                videoPlayer.load();
+                
+                // Kích hoạt nút OCR và reset trạng thái
+                startOcrBtn.disabled = false;
+                downloadBtn.disabled = true;
+                resultTextarea.value = '';
+                ocrBtnText.textContent = '2. Bắt đầu OCR';
+                updateStatus(`Đã chọn video: ${file.name}. Sẵn sàng xử lý.`, 'text-green-400');
+            } else {
+                startOcrBtn.disabled = true;
+                updateStatus('Chưa chọn video', 'text-gray-400');
+            }
+        });
+
+        /** Tải xuống kết quả OCR */
+        downloadBtn.addEventListener('click', () => {
+            const content = resultTextarea.value;
+            const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'video_ocr_result.txt';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        });
+
+        // --- CORE LOGIC: TESSERACT OCR ---
+
+        /** Khởi tạo Worker Tesseract */
+        async function initializeWorker() {
+            if (worker) {
+                await worker.terminate();
+            }
+            updateStatus('Đang khởi tạo Tesseract Worker và tải ngôn ngữ...', 'text-yellow-400');
+            
+            // Sử dụng Tiếng Trung (chi_sim) và Tiếng Anh (eng)
+            worker = await Tesseract.createWorker('chi_sim+eng', 1, {
+                // Tùy chọn để hiển thị tiến trình trong console
+                logger: m => {
+                    if (m.status === 'recognizing') {
+                        updateStatus(`Đang xử lý khung hình: ${m.progress.toFixed(2) * 100}%`, 'text-blue-400');
+                    } else if (m.progress) {
+                        updateStatus(`Đang tải dữ liệu: ${(m.progress * 100).toFixed(0)}%`, 'text-yellow-400');
+                    }
+                }
+            });
+            updateStatus('Tesseract Worker đã sẵn sàng.', 'text-green-500');
+        }
+
+        /** Chụp và xử lý một khung hình (frame) cụ thể */
+        async function recognizeFrame(time) {
+            try {
+                // Đảm bảo video Player đã sẵn sàng
+                if (videoPlayer.readyState < 2) return ""; 
+
+                // Thiết lập thời gian phát của video
+                videoPlayer.currentTime = time;
+                
+                // Đợi sự kiện 'seeked' để đảm bảo khung hình đã được tải
+                await new Promise(resolve => {
+                    videoPlayer.onseeked = () => {
+                        videoPlayer.onseeked = null; 
+                        resolve();
+                    };
+                    // Thêm timeout dự phòng
+                    setTimeout(resolve, 500);
+                });
+
+                // Cập nhật kích thước Canvas
+                hiddenCanvas.width = videoPlayer.videoWidth;
+                hiddenCanvas.height = videoPlayer.videoHeight;
+                
+                // Vẽ khung hình hiện tại lên Canvas
+                ctx.drawImage(videoPlayer, 0, 0, hiddenCanvas.width, hiddenCanvas.height);
+
+                // Thực hiện nhận dạng OCR
+                const { data: { text } } = await worker.recognize(hiddenCanvas);
+                
+                return text.trim();
+            } catch (error) {
+                console.error("Lỗi khi nhận dạng khung hình:", error);
+                return "";
+            }
+        }
+
+        /** Xử lý toàn bộ video theo từng khoảng thời gian (Simplified Demo) */
+        async function processVideoOcr() {
+            if (isProcessing) return;
+            isProcessing = true;
+            
+            startOcrBtn.disabled = true;
+            ocrBtnText.textContent = 'Đang Xử lý...';
+            downloadBtn.disabled = true;
+            resultTextarea.value = '';
+            
+            await initializeWorker();
+            
+            const duration = videoPlayer.duration;
+            const interval = 5; // Xử lý mỗi 5 giây (có thể điều chỉnh)
+            let recognizedText = "";
+            let uniqueResults = new Set(); // Dùng để loại bỏ các đoạn văn bản lặp lại
+
+            try {
+                // Duyệt qua video theo từng khoảng thời gian
+                for (let t = 0; t <= duration; t += interval) {
+                    if (t > duration) t = duration; // Đảm bảo xử lý khung hình cuối
+                    
+                    updateStatus(`Đang trích xuất và nhận dạng khung hình tại giây: ${t.toFixed(1)} / ${duration.toFixed(1)}`, 'text-yellow-400');
+                    
+                    const text = await recognizeFrame(t);
+                    
+                    if (text && text.length > 5) { // Chỉ thêm văn bản có ý nghĩa
+                        // Thêm vào Set để kiểm tra tính duy nhất (tránh lặp lại do sub tĩnh)
+                        if (!uniqueResults.has(text)) {
+                            uniqueResults.add(text);
+                            recognizedText += `[Giây ${t.toFixed(1)}]:\n${text}\n\n`;
+                            resultTextarea.value = recognizedText;
+                            resultTextarea.scrollTop = resultTextarea.scrollHeight; // Cuộn xuống dưới
+                        }
+                    }
+
+                    if (t === duration) break; // Thoát sau khi xử lý khung cuối
+                }
+                
+                updateStatus('Xử lý OCR hoàn tất!', 'text-green-500');
+                downloadBtn.disabled = false;
+            } catch (error) {
+                updateStatus('LỖI: Đã xảy ra lỗi trong quá trình OCR.', 'text-red-500');
+                console.error("Lỗi lớn trong quá trình OCR video:", error);
+            } finally {
+                // Dọn dẹp
+                isProcessing = false;
+                startOcrBtn.disabled = false;
+                ocrBtnText.textContent = '2. Bắt đầu OCR lại';
+            }
+        }
+
+        /** Gán sự kiện cho nút OCR */
+        startOcrBtn.addEventListener('click', processVideoOcr);
+        
+        // Thiết lập ban đầu
+        if (videoPlayer.readyState === 0) {
+            updateStatus('Tải ứng dụng hoàn tất. Vui lòng chọn tệp video.', 'text-gray-400');
+        }
+
+    </script>
+</body>
+</html>
